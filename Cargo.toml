@@ -21,3 +21,5 @@ des = "0.8"
 cipher = "0.4"
 rand = "0.9"
 libc = "0.2"
+flate2 = "1"
+jpeg-encoder = { version = "0.7", features = ["simd"] }
