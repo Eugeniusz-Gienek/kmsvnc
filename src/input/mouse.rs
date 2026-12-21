@@ -3,8 +3,8 @@ use std::io::Write;
 
 use anyhow::{Context, Result};
 use input_linux::{
-    AbsoluteAxis, AbsoluteInfo, AbsoluteInfoSetup, EventKind, InputId, Key, RelativeAxis,
-    UInputHandle,
+    AbsoluteAxis, AbsoluteInfo, AbsoluteInfoSetup, EventKind, InputId, Key, MiscKind,
+    RelativeAxis, UInputHandle,
 };
 
 /// Virtual absolute mouse backed by uinput.
@@ -13,6 +13,11 @@ use input_linux::{
 /// follows the VNC pointer, and the middle and right buttons and the scroll
 /// wheel work. Absolute axes plus mouse buttons (and no touch button) make
 /// udev and libinput treat it as a mouse, like a VM's USB tablet.
+///
+/// It also declares MSC_SCAN, as a QEMU USB tablet does: the kernel's joydev
+/// only skips an absolute mouse that has a wheel when it has EV_MSC as well.
+/// Without it the mouse also shows up as a joystick (/dev/input/js*), and
+/// apps such as Kodi register it as a game controller.
 pub struct VirtualMouse {
     handle: UInputHandle<std::fs::File>,
     state: PointerState,
@@ -47,6 +52,8 @@ impl VirtualMouse {
         handle.set_evbit(EventKind::Key).context("set EV_KEY")?;
         handle.set_evbit(EventKind::Absolute).context("set EV_ABS")?;
         handle.set_evbit(EventKind::Relative).context("set EV_REL")?;
+        handle.set_evbit(EventKind::Misc).context("set EV_MSC")?;
+        handle.set_mscbit(MiscKind::Scancode).context("set MSC_SCAN")?;
         for key in [Key::ButtonLeft, Key::ButtonMiddle, Key::ButtonRight] {
             handle.set_keybit(key).context("set mouse button")?;
         }
