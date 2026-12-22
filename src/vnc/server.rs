@@ -203,7 +203,7 @@ pub async fn handle_client(
     width: u16,
     height: u16,
     mut frame_rx: watch::Receiver<Arc<Vec<u8>>>,
-    capture_req_tx: std::sync::mpsc::Sender<()>,
+    capture_req_tx: std::sync::mpsc::Sender<bool>,
     input_tx: mpsc::Sender<InputEvent>,
     password: Option<&str>,
     dirty_tiles: Arc<DirtyTiles>,
@@ -400,7 +400,15 @@ pub async fn handle_client(
 
             if incremental {
                 // Request a capture and wait for a new frame
-                let _ = capture_req_tx.send(());
+                let _ = capture_req_tx.send(false);
+                if frame_rx.changed().await.is_err() {
+                    return Ok(());
+                }
+            } else {
+                // A full frame (a new client, or one starting over): capture it fresh. The last
+                // capture can be long out of date, as nothing is captured while nobody watches.
+                drop(frame_rx.borrow_and_update());
+                let _ = capture_req_tx.send(true);
                 if frame_rx.changed().await.is_err() {
                     return Ok(());
                 }
@@ -636,7 +644,7 @@ mod tests {
         let first = test_pattern(0);
         std::fs::write(format!("{dir}/frame-0.bgra"), &first).unwrap();
         let (frame_tx, frame_rx) = watch::channel(Arc::new(first));
-        let (capture_req_tx, capture_req_rx) = std::sync::mpsc::channel::<()>();
+        let (capture_req_tx, capture_req_rx) = std::sync::mpsc::channel::<bool>();
         let (input_tx, mut input_rx) = mpsc::channel::<InputEvent>(16);
         let dirty_tiles = Arc::new(DirtyTiles::new(W, H));
 

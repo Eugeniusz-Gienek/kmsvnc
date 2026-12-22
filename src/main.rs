@@ -142,7 +142,7 @@ async fn main() -> Result<()> {
     let (frame_tx, frame_rx) = watch::channel(Arc::new(initial_data));
 
     // Capture request channel: VNC clients signal when they need a frame
-    let (capture_req_tx, capture_req_rx) = std_mpsc::channel::<()>();
+    let (capture_req_tx, capture_req_rx) = std_mpsc::channel::<bool>();
 
     // Input event channel
     let (input_tx, mut input_rx) = mpsc::channel::<InputEvent>(256);
@@ -233,7 +233,7 @@ enum CaptureMode {
 fn capture_loop(
     mut capture_fn: CaptureFn,
     frame_tx: watch::Sender<Arc<Vec<u8>>>,
-    capture_req_rx: std_mpsc::Receiver<()>,
+    capture_req_rx: std_mpsc::Receiver<bool>,
     shutdown: Arc<AtomicBool>,
     fps: u32,
     dirty_tiles: Arc<DirtyTiles>,
@@ -262,7 +262,7 @@ fn capture_loop(
         };
 
         match capture_req_rx.recv_timeout(timeout) {
-            Ok(()) => {
+            Ok(mut force) => {
                 // Check request interval to detect high-frequency clients
                 let now = Instant::now();
                 if let Some(last) = last_request_time {
@@ -283,7 +283,21 @@ fn capture_loop(
                 last_request_time = Some(now);
 
                 // Drain any additional queued requests (coalesce)
-                while capture_req_rx.try_recv().is_ok() {}
+                while let Ok(f) = capture_req_rx.try_recv() {
+                    force |= f;
+                }
+
+                if force {
+                    // A full frame for a client: always fresh, whatever the mode
+                    do_capture(
+                        &mut capture_fn,
+                        &frame_tx,
+                        true,
+                        &mut reuse_buf,
+                        &dirty_tiles,
+                    );
+                    continue;
+                }
 
                 match mode {
                     CaptureMode::OnDemand => {

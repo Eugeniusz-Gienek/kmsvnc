@@ -241,6 +241,9 @@ struct CachedBuffer {
     prime_fd: Option<OwnedFd>,
 }
 
+/// How long an unchanged framebuffer handle is taken to mean an unchanged picture.
+const SAME_BUFFER_TRUSTED: std::time::Duration = std::time::Duration::from_secs(1);
+
 pub struct Capturer {
     card: Card,
     crtc_handle: crtc::Handle,
@@ -252,6 +255,9 @@ pub struct Capturer {
     use_prime: Option<bool>,
     cache: Vec<CachedBuffer>,
     last_fb_key: Option<u32>,
+    /// When the buffer was last actually read. Buffers are reused by page flips, so the same
+    /// framebuffer can show new content: "same buffer, same picture" is only trusted for a while.
+    last_read: Option<std::time::Instant>,
     /// Scratch for a tiled buffer rearranged into linear rows.
     detiled: Vec<u8>,
     /// Scratch for a frame converted to BGRA before diffing.
@@ -274,6 +280,7 @@ impl Capturer {
             use_prime: None,
             cache: Vec::new(),
             last_fb_key: None,
+            last_read: None,
             detiled: Vec::new(),
             converted: Vec::new(),
             card,
@@ -301,11 +308,16 @@ impl Capturer {
             .unwrap_or(self.default_fb);
         let fb_key = u32::from(fb_handle);
 
-        // Skip capture if fb_handle hasn't changed (same page-flip buffer)
-        if !force && self.last_fb_key == Some(fb_key) {
+        // Skip capture if fb_handle hasn't changed (same page-flip buffer), unless it was read a
+        // while ago: with double buffering, two flips bring the same buffer back with new content
+        let recently = self
+            .last_read
+            .is_some_and(|t| t.elapsed() < SAME_BUFFER_TRUSTED);
+        if !force && recently && self.last_fb_key == Some(fb_key) {
             return Ok(false);
         }
         self.last_fb_key = Some(fb_key);
+        self.last_read = Some(std::time::Instant::now());
 
         // Get the current GEM handle (the true identity of the buffer)
         let current_gem = self.get_gem_handle(fb_handle)?;
